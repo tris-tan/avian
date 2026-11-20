@@ -6,7 +6,10 @@
 
 use core::marker::PhantomData;
 
-use bevy::{ecs::system::StaticSystemParam, prelude::*};
+use bevy::{
+    ecs::{entity::EntityHashSet, system::StaticSystemParam},
+    prelude::*,
+};
 
 use crate::{
     collision::collider::{
@@ -86,7 +89,7 @@ impl<C: AnyCollider> Plugin for BodySizeMetricsPlugin<C> {
 type BodySizeMetricsData = (
     &'static mut BodySizeMetrics,
     &'static RigidBodyColliders,
-    &'static ComputedCenterOfMass,
+    Ref<'static, ComputedCenterOfMass>,
 );
 
 fn update_body_size_metrics<C: AnyCollider>(
@@ -128,18 +131,28 @@ fn update_body_size_metrics<C: AnyCollider>(
 
     // Bodies whose center of mass changed.
     for (mut size_metrics, rb_colliders, com) in &mut bodies.p0() {
-        *size_metrics = compute(rb_colliders, com);
+        *size_metrics = compute(rb_colliders, &com);
     }
 
-    // Bodies with a collider that changed. Note that bodies may be visited
-    // multiple times, but the end result will be the same.
+    // Bodies with a collider that changed.
     if changed_colliders.is_empty() {
         return;
     }
     let mut all_bodies = bodies.p1();
+    // Bodies already recomputed this run; a body with N changed colliders shows up N times.
+    let mut updated = EntityHashSet::default();
     for collider_of in &changed_colliders {
-        if let Ok((mut size_metrics, rb_colliders, com)) = all_bodies.get_mut(collider_of.body) {
-            *size_metrics = compute(rb_colliders, com);
+        let Ok((mut size_metrics, rb_colliders, com)) = all_bodies.get_mut(collider_of.body) else {
+            continue;
+        };
+        // Already recomputed by the loop above.
+        if com.is_changed() {
+            continue;
         }
+        // Most bodies have one collider; skip the set for them.
+        if rb_colliders.len() > 1 && !updated.insert(collider_of.body) {
+            continue;
+        }
+        *size_metrics = compute(rb_colliders, &com);
     }
 }
